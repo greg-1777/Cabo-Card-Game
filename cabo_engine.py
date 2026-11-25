@@ -1,5 +1,9 @@
 import random
 
+import numpy as np
+
+from cabo_ai import CaboObservation
+
 
 class Card: 
     def __init__(self, suit, value): 
@@ -65,7 +69,14 @@ class CaboGameEngine:
         if not self.silent: 
             print(message)
     
-    def setup_game(self):  
+    def setup_game(self):   
+        self.discard_pile = []
+        self.players_hands = {}
+        self.current_player_index = 0
+        self.cabo_caller = None
+        self.turns_remaining_after_cabo_called = 0
+        self.game_over = False
+        self.turn_count = 0
         self.deck.reset_and_shuffle() 
         for player_id in range(self.num_players): 
             player_hand = [self.deck.draw() for _ in range(4)]  
@@ -86,24 +97,29 @@ class CaboGameEngine:
     def execute_turn(self, player_id, action_type, hand_index = None):  
         self.turn_count += 1 
 
-        if action_type == 'call_cabo' and self.cabo_caller is None: 
-            self.cabo_caller = player_id  
-            self.turns_remaining_after_cabo_called = self.num_players - 1 
-            msg = f"Player {player_id} has called CABO!" 
-            self.log(msg)
-            return msg
+        if action_type == 'call_cabo':  
+            if self.cabo_caller is None: 
+                self.cabo_caller = player_id  
+                self.turns_remaining_after_cabo_called = self.num_players - 1 
+                msg = f"Player {player_id + 1} has called CABO!" 
+                self.log(msg)
+                return msg 
+            action_type = 'draw_deck'
 
         if action_type == 'draw_deck': 
             drawn_card = self.deck.draw()  
-            if drawn_card is None: 
-                return "Deck is empty"
-            if hand_index is not None and 0 <= hand_index < 4: 
-                old_card = self.players_hands[player_id][hand_index] 
+            if drawn_card is None:  
+                if self.cabo_caller is None: 
+                    self.game_over = True 
+                return "Deck is empty" 
+            hand = self.players_hands[player_id]
+            if hand_index is not None and 0 <= hand_index < len(hand): 
+                old_card = hand[hand_index] 
                 old_card.is_face_up = True 
                 self.discard_pile.append(old_card) 
 
                 drawn_card.is_face_up = False 
-                self.players_hands[player_id][hand_index] = drawn_card 
+                hand[hand_index] = drawn_card 
             else: 
                 drawn_card.is_face_up = False 
                 self.discard_pile.append(drawn_card) 
@@ -111,15 +127,17 @@ class CaboGameEngine:
         elif action_type == 'draw_discard':
             if not self.discard_pile: 
                 return "Discard pile is empty. Cannot draw from it." 
-            taken_card = self.discard_pile.pop() 
-            if hand_index is not None and 0 <= hand_index < 4: 
-                old_card = self.players_hands[player_id][hand_index] 
+            taken_card = self.discard_pile.pop()  
+            hand = self.players_hands[player_id]
+            if hand_index is not None and 0 <= hand_index < len(hand): 
+                old_card = hand[hand_index] 
                 old_card.is_face_up = True 
                 self.discard_pile.append(old_card) 
 
                 taken_card.is_face_up = False 
-                self.players_hands[player_id][hand_index] = taken_card 
-
+                hand[hand_index] = taken_card 
+            else: 
+                self.discard_pile.append(taken_card)
         if self.cabo_caller is not None and player_id != self.cabo_caller: 
             self.turns_remaining_after_cabo_called -= 1 
             if self.turns_remaining_after_cabo_called <= 0: 
@@ -132,13 +150,94 @@ class CaboGameEngine:
                 card.is_face_up = True 
             total_points = sum(card.points for card in hand)
             scores[player_id] = total_points
-        return scores  
-    def get_game_results(self): 
-        scores = self.calculate_scores() 
-        winner = min(scores, key=scores.get) 
-        return { 
-            "winner": winner, 
-            "scores": scores, 
-            "total_turns": self.turn_count, 
-            "cabo_caller": self.cabo_caller
-        }
+        return scores   
+    
+    def _format_player_label(self, player_id):
+      if player_id is None:
+        return None
+      role = "You" if player_id == 0 else "AI"
+      return f"P{player_id + 1} ({role})"
+
+    def get_game_results(self):
+      scores = self.calculate_scores()
+      winner_id = min(scores, key=scores.get)
+      formatted_scores = {
+          self._format_player_label(pid): score for pid, score in scores.items()
+      }
+      return {
+          "winner": self._format_player_label(winner_id),
+          "scores": formatted_scores,
+          "total_turns": self.turn_count,
+          "cabo_caller": self._format_player_label(self.cabo_caller),
+      } 
+    
+    def _card_to_rank_index(self, card) -> int:
+      """Maps Card.value ('1'..'13' or 'A','J','Q','K') to rank index 0..12."""
+      specials = {"A": 0, "J": 10, "Q": 11, "K": 12}
+      if card.value in specials:
+        return specials[card.value]
+      try:
+        v = int(card.value)
+        return max(0, min(12, v - 1))
+      except ValueError:
+        return 0
+
+    def get_observation(
+        self, player_id: int, cabo_threshold: float = 15.0
+    ) -> CaboObservation:
+      base_rank_counts = np.full(13, 4, dtype=np.int64)
+      hand = self.players_hands.get(player_id, [])
+
+      known_hand = np.array(
+          [
+              self._card_to_rank_index(c) if c.is_face_up else -1
+              for c in hand
+          ],
+          dtype=np.int64,
+      )
+
+      face_up_others = [
+          self._card_to_rank_index(c)
+          for pid, h in self.players_hands.items()
+          if pid != player_id
+          for c in h
+          if c.is_face_up
+      ]
+      discard_ranks = [self._card_to_rank_index(c) for c in self.discard_pile]
+      public_ranks = np.array(face_up_others + discard_ranks, dtype=np.int64)
+
+      top_card = self.get_top_discard_card()
+      discard_top = (
+          self._card_to_rank_index(top_card) if top_card is not None else None
+      )
+
+      opp_sizes = np.array(
+          [len(h) for pid, h in self.players_hands.items() if pid != player_id],
+          dtype=np.int64,
+      )
+
+      return CaboObservation(
+          base_rank_counts=base_rank_counts,
+          num_decks=self.deck.num_decks,
+          public_ranks=public_ranks,
+          known_hand=known_hand,
+          discard_top=discard_top,
+          deck_remaining=len(self.deck.cards),
+          opponent_hand_sizes=opp_sizes,
+          cabo_threshold=cabo_threshold,
+      )
+
+    def apply_action(self, player_id: int, action: dict) -> None:
+      action_type = action["type"]
+      engine_action = (
+          "draw_discard" if action_type == "take_discard" else action_type
+      )
+      self.execute_turn(
+          player_id=player_id,
+          action_type=engine_action,
+          hand_index=action.get("replace_index"),
+      )
+      if not self.game_over:
+        self.current_player_index = (
+            self.current_player_index + 1
+        ) % self.num_players

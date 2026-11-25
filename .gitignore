@@ -1,0 +1,4 @@
+__pycache__/
+*.pyc
+cabo_save.json
+.DS_Store
