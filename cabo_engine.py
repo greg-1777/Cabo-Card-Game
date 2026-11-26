@@ -69,33 +69,64 @@ class CaboGameEngine:
         if not self.silent: 
             print(message)
     
-    def setup_game(self):   
-        self.discard_pile = []
-        self.players_hands = {}
-        self.current_player_index = 0
-        self.cabo_caller = None
-        self.turns_remaining_after_cabo_called = 0
-        self.game_over = False
-        self.turn_count = 0
-        self.deck.reset_and_shuffle() 
-        for player_id in range(self.num_players): 
-            player_hand = [self.deck.draw() for _ in range(4)]  
-            player_hand[0].is_face_up = True 
-            player_hand[1].is_face_up = True 
-            self.players_hands[player_id] = player_hand 
+    def setup_game(self):
+      self.discard_pile = []
+      self.players_hands = {}
+      self.current_player_index = 0
+      self.cabo_caller = None
+      self.turns_remaining_after_cabo_called = 0
+      self.game_over = False
+      self.turn_count = 0
+      self.deck.reset_and_shuffle()
+      for player_id in range(self.num_players):
+        player_hand = [self.deck.draw() for _ in range(4)]
+        if len(player_hand) >= 2:
+          player_hand[0].is_face_up = True
+          player_hand[1].is_face_up = True
+        self.players_hands[player_id] = player_hand
 
-        first_discard_card = self.deck.draw() 
-        if first_discard_card: 
-            first_discard_card.is_face_up = True
-            self.discard_pile.append(first_discard_card) 
+      first_discard_card = self.deck.draw()
+      if first_discard_card:
+        first_discard_card.is_face_up = True
+        self.discard_pile.append(first_discard_card)
 
+    def set_initial_peek(self, player_id: int, indices: list[int]) -> None:
+      """Sets which two starting hand slots are face-up for player_id."""
+      hand = self.players_hands.get(player_id, [])
+      for card in hand:
+        card.is_face_up = False
+      for idx in indices:
+        if 0 <= idx < len(hand):
+          hand[idx].is_face_up = True 
+          
     def get_top_discard_card(self): 
         if not self.discard_pile: 
             return None
         return self.discard_pile[-1] 
 
     def _is_power_card(self, card) -> bool:
-      return self._card_to_rank_index(card) in (6, 7, 8, 9, 10, 11)  # 7..Q
+      return self._card_to_rank_index(card) in (6, 7, 8, 9, 10, 11)  # 7..Q  
+    
+    def display_name(self) -> str:
+      suit_names = {
+          "H": "Hearts",
+          "D": "Diamonds",
+          "C": "Clubs",
+          "S": "Spades",
+      }
+      value_names = {
+          "A": "Ace",
+          "1": "Ace",
+          "J": "Jack",
+          "11": "Jack",
+          "Q": "Queen",
+          "12": "Queen",
+          "K": "King",
+          "13": "King",
+      }
+      full_suit = suit_names.get(self.suit[0].upper(), self.suit)
+      full_val = value_names.get(self.value, self.value)
+      return f"{full_val} of {full_suit} ({self}) [{self.points} pts]"
 
     def execute_turn(
         self,

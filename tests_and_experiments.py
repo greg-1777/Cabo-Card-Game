@@ -254,7 +254,9 @@ def run_stability_and_stopping_experiments(num_trials: int = 50) -> None:
     )
     ax.set_title("Cabo Mean Hand Score Stability Across Shoe Sizes")
     ax.set_xlabel("Number of Decks (num_decks)")
-    ax.set_ylabel("Mean Final Score")
+    ax.set_ylabel("Mean Final Score")  
+    ax.set_xlim(0.5, 10.5)
+    ax.set_ylim(0, 25)
     ax.grid(True, alpha=0.3)
     fig.tight_layout()
     out_png = "cabo_stability_chart.png"

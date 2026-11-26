@@ -1,7 +1,31 @@
 from cabo_ai import CaboEVAgent, CaboObservation
-from cabo_engine import CaboGameEngine
+from cabo_engine import CaboGameEngine, Card
 from cabo_loader import CaboLoader
 from cabo_utils import CaboUtils
+
+
+def _card_label(card: Card | None) -> str:
+  if card is None:
+    return "Unknown"
+  suit_map = {
+      "H": "Hearts",
+      "D": "Diamonds",
+      "C": "Clubs",
+      "S": "Spades",
+  }
+  val_map = {
+      "A": "Ace",
+      "1": "Ace",
+      "J": "Jack",
+      "11": "Jack",
+      "Q": "Queen",
+      "12": "Queen",
+      "K": "King",
+      "13": "King",
+  }
+  suit_name = suit_map.get(str(card.suit)[0].upper(), str(card.suit))
+  val_name = val_map.get(str(card.value), str(card.value))
+  return f"{val_name} of {suit_name} ({card}) [{card.points} pts]"
 
 
 def _print_in_game_tip(
@@ -21,6 +45,34 @@ def _print_in_game_tip(
       f"  [Tip] E[unseen card]={ev_card:.2f} | Est. hand total={expected_total:.1f}"
       f" (threshold ~{obs.cabo_threshold:.1f}) | Worst slot [{worst_idx}]"
       f" (~{worst_val:.1f}), E[draw gain]={draw_gain:.2f}"
+  )
+
+
+def _prompt_initial_peek(game: CaboGameEngine, player_id: int = 0) -> None:
+  hand = game.players_hands.get(player_id, [])
+  if len(hand) < 2:
+    return
+  max_idx = len(hand) - 1
+  print(
+      f"\nStarting peek: choose 2 distinct hand slots (0-{max_idx}) to look at."
+  )
+  first_idx = CaboUtils.get_valid_integer(
+      f"  First card index to peek (0-{max_idx}): ", 0, max_idx
+  )
+  while True:
+    second_idx = CaboUtils.get_valid_integer(
+        f"  Second card index to peek (0-{max_idx}, different from {first_idx}): ",
+        0,
+        max_idx,
+    )
+    if second_idx != first_idx:
+      break
+    print(f"  Please choose a different slot from [{first_idx}].")
+
+  game.set_initial_peek(player_id, [first_idx, second_idx])
+  print(
+      f"  Peeked [{first_idx}]: {_card_label(hand[first_idx])} | "
+      f"[{second_idx}]: {_card_label(hand[second_idx])}"
   )
 
 
@@ -102,15 +154,28 @@ def prompt_human_action(
     game: CaboGameEngine,
     ai_agent: CaboEVAgent,
     show_tips: bool,
+    spied_intel: dict[tuple[int, int], str],
 ) -> dict:
   hand_str = "  ".join(
       f"[{i}]:{int(r)}" if r >= 0 else f"[{i}]:?"
       for i, r in enumerate(obs.known_hand)
   )
+  top_discard_card = game.get_top_discard_card()
+  discard_label = (
+      _card_label(top_discard_card)
+      if top_discard_card is not None
+      else str(obs.discard_top)
+  )
   print(f"  Your hand: {hand_str}")
   print(
-      f"  Discard top: {obs.discard_top} | Deck remaining: {obs.deck_remaining}"
+      f"  Discard top: {discard_label} | Deck remaining: {obs.deck_remaining}"
   )
+  if spied_intel:
+    intel_str = " | ".join(
+        f"P{opp_id + 1} [{slot}] = {label}"
+        for (opp_id, slot), label in sorted(spied_intel.items())
+    )
+    print(f"  Known spied cards: {intel_str}")
   _print_in_game_tip(obs, ai_agent, show_tips)
 
   while True:
@@ -140,10 +205,7 @@ def prompt_human_action(
       drawn_card = game.deck.cards[-1] if game.deck.cards else None
       if drawn_card is not None:
         rank_idx = game._card_to_rank_index(drawn_card)
-        print(
-            f"  Drawn card: {drawn_card.value} of {drawn_card.suit}"
-            f" ({drawn_card})"
-        )
+        print(f"  Drawn card: {_card_label(drawn_card)}")
         if game._is_power_card(drawn_card):
           power_names = {
               6: "Peek own card",
@@ -158,7 +220,9 @@ def prompt_human_action(
               ["u", "s"],
           )
           if mode == "u":
-            targets = _prompt_power_targets(game, game.current_player_index, rank_idx)
+            targets = _prompt_power_targets(
+                game, game.current_player_index, rank_idx
+            )
             return {"type": "draw_deck", **targets}
 
       idx = CaboUtils.get_valid_integer(
@@ -172,7 +236,10 @@ def prompt_human_action(
 
 
 def _build_ai_action(
-    game: CaboGameEngine, obs: CaboObservation, ai_agent: CaboEVAgent, player_id: int
+    game: CaboGameEngine,
+    obs: CaboObservation,
+    ai_agent: CaboEVAgent,
+    player_id: int,
 ) -> dict:
   action = ai_agent.choose_action(obs)
   if action["type"] == "draw_deck" and game.deck.cards:
@@ -210,6 +277,7 @@ def main():
       "Do you want to load a saved game? (y/n): ", ["y", "n"]
   )
 
+  is_new_game = False
   if load_choice == "y":
     game = CaboLoader.load_game()
     if isinstance(game, CaboGameEngine):
@@ -221,6 +289,7 @@ def main():
       )
       game = CaboGameEngine(num_players=num_players)
       game.setup_game()
+      is_new_game = True
   else:
     print("\n[1] Initializing Cabo Simulator...")
     num_players = CaboUtils.get_valid_integer(
@@ -228,6 +297,10 @@ def main():
     )
     game = CaboGameEngine(num_players=num_players)
     game.setup_game()
+    is_new_game = True
+
+  if is_new_game:
+    _prompt_initial_peek(game, player_id=0)
     print(CaboLoader.save_game(game))
 
   print("[2] Displaying initial game state...")
@@ -236,6 +309,7 @@ def main():
   print("\n[3] Starting game loop...", flush=True)
   ai_agent = CaboEVAgent()
   ai_player_ids = set(range(1, game.num_players))
+  spied_intel: dict[tuple[int, int], str] = {}
 
   max_turns = 200
   while not game.game_over and game.turn_count < max_turns:
@@ -250,7 +324,9 @@ def main():
           f" deck={len(game.deck.cards)}",
           flush=True,
       )
-      action = prompt_human_action(obs, game, ai_agent, show_tips)
+      action = prompt_human_action(
+          obs, game, ai_agent, show_tips, spied_intel
+      )
 
     print(
         f"Turn {game.turn_count + 1} | P{current_id + 1} |"
@@ -259,9 +335,32 @@ def main():
     )
     game.apply_action(current_id, action)
 
+    # Clear stale spy intel if a Swap touched that opponent slot
+    if action.get("use_power") and action.get("target_opp_id") is not None:
+      opp_id = action["target_opp_id"]
+      opp_idx = action.get("target_opp_index", 0)
+      if action.get("target_own_index") is not None:
+        spied_intel.pop((opp_id, opp_idx), None)
+
     if current_id == 0 and action["type"] in ("draw_deck", "take_discard"):
       if action.get("use_power"):
-        print("  -> Power activated.")
+        opp_id = action.get("target_opp_id")
+        opp_idx = action.get("target_opp_index")
+        if (
+            opp_id is not None
+            and opp_idx is not None
+            and action.get("target_own_index") is None
+            and opp_id in game.players_hands
+            and 0 <= opp_idx < len(game.players_hands[opp_id])
+        ):
+          spied_card = game.players_hands[opp_id][opp_idx]
+          label = _card_label(spied_card)
+          spied_intel[(opp_id, opp_idx)] = label
+          print(
+              f"  -> Spy saved: P{opp_id + 1} slot [{opp_idx}] is {label}."
+          )
+        else:
+          print("  -> Power activated.")
       elif action.get("replace_index") is not None:
         idx = action["replace_index"]
         updated_obs = game.get_observation(current_id)
