@@ -87,8 +87,16 @@ class CaboEVAgent:
     worst_val = float(hand_est[worst_idx]) if hand_est.size > 0 else ev_card
 
     # 1. Stopping rule (calling Cabo when expected score is low enough)
-    if expected_total <= obs.cabo_threshold:
-        return {"type": "call_cabo", "expected_total": expected_total}  
+    effective_threshold = obs.cabo_threshold
+    if obs.opponent_hand_sizes.size > 0:
+      min_opp_size = float(np.min(obs.opponent_hand_sizes))
+      if min_opp_size <= 2.0:
+        effective_threshold -= 2.0
+      elif min_opp_size >= 4.0:
+        effective_threshold += 1.0
+
+    if expected_total <= effective_threshold:
+        return {"type": "call_cabo", "expected_total": expected_total} 
     
     can_take_discard = (
        obs.discard_top is not None 
@@ -139,5 +147,42 @@ class CaboEVAgent:
         "type": "draw_deck",
         "replace_index": worst_idx,
         "expected_delta": draw_delta,
-    }
+    }  
+  
+  def choose_power_action(
+        self, obs: CaboObservation, drawn_rank_idx: int, agent_id: int = 1
+    ) -> dict[str, Any]:
+      """Decides whether AI discards a drawn 7..Q to trigger its power or swaps into hand."""
+      _, pmf = self.unseen_pmf(obs)
+      ev_card = self.expected_card_value(pmf)
+      hand_est = self.estimated_hand_values(obs, ev_card)
+      worst_idx = int(np.argmax(hand_est)) if hand_est.size > 0 else 0
+      worst_val = float(hand_est[worst_idx]) if hand_est.size > 0 else ev_card
+
+      opp_id = 0 if agent_id != 0 else 1
+      unknown_slots = np.where(obs.known_hand < 0)[0]
+
+      if drawn_rank_idx in (6, 7):  # 7 or 8: Peek
+        if unknown_slots.size > 0 and worst_val <= 8.0:
+          return {
+              "use_power": True,
+              "target_own_index": int(unknown_slots[0]),
+          }
+      elif drawn_rank_idx in (8, 9):  # 9 or 10: Spy
+        if worst_val <= 7.0:
+          return {
+              "use_power": True,
+              "target_opp_id": opp_id,
+              "target_opp_index": 0,
+          }
+        
+        if drawn_rank_idx in (10, 11) and worst_val >= 8.0:
+          return {
+              "use_power": True,
+              "target_own_index": worst_idx,
+              "target_opp_id": opp_id,
+              "target_opp_index": 0,
+          }
+        
+      return {"use_power": False, "replace_index": worst_idx}
     

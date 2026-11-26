@@ -4,7 +4,105 @@ from cabo_loader import CaboLoader
 from cabo_utils import CaboUtils
 
 
-def prompt_human_action(obs: CaboObservation, game: CaboGameEngine) -> dict:
+def _print_in_game_tip(
+    obs: CaboObservation, ai_agent: CaboEVAgent, show_tips: bool
+) -> None:
+  if not show_tips:
+    return
+  _, pmf = ai_agent.unseen_pmf(obs)
+  ev_card = ai_agent.expected_card_value(pmf)
+  hand_est = ai_agent.estimated_hand_values(obs, ev_card)
+  expected_total = float(hand_est.sum()) if hand_est.size > 0 else 0.0
+  worst_idx = int(hand_est.argmax()) if hand_est.size > 0 else 0
+  worst_val = float(hand_est[worst_idx]) if hand_est.size > 0 else ev_card
+  draw_gain = ai_agent.expected_draw_gain(pmf, worst_val)
+
+  print(
+      f"  [Tip] E[unseen card]={ev_card:.2f} | Est. hand total={expected_total:.1f}"
+      f" (threshold ~{obs.cabo_threshold:.1f}) | Worst slot [{worst_idx}]"
+      f" (~{worst_val:.1f}), E[draw gain]={draw_gain:.2f}"
+  )
+
+
+def _prompt_power_targets(
+    game: CaboGameEngine, player_id: int, rank_idx: int
+) -> dict:
+  own_hand = game.players_hands[player_id]
+  opp_ids = [pid for pid in range(game.num_players) if pid != player_id]
+
+  # 7 or 8: Peek own card
+  if rank_idx in (6, 7):
+    own_idx = CaboUtils.get_valid_integer(
+        f"  Peek own hand index (0-{len(own_hand) - 1}): ",
+        0,
+        len(own_hand) - 1,
+    )
+    return {"use_power": True, "target_own_index": own_idx}
+
+  # 9 or 10: Spy opponent card
+  if rank_idx in (8, 9):
+    opp_id = (
+        opp_ids[0]
+        if len(opp_ids) == 1
+        else CaboUtils.get_valid_integer(
+            f"  Spy which player ({', '.join(str(p + 1) for p in opp_ids)}): ",
+            1,
+            game.num_players,
+        )
+        - 1
+    )
+    if opp_id == player_id or opp_id not in game.players_hands:
+      opp_id = opp_ids[0]
+    opp_hand = game.players_hands[opp_id]
+    opp_idx = CaboUtils.get_valid_integer(
+        f"  Spy P{opp_id + 1} hand index (0-{len(opp_hand) - 1}): ",
+        0,
+        len(opp_hand) - 1,
+    )
+    return {
+        "use_power": True,
+        "target_opp_id": opp_id,
+        "target_opp_index": opp_idx,
+    }
+
+  # J or Q: Swap own card with opponent card
+  own_idx = CaboUtils.get_valid_integer(
+      f"  Your hand index to swap (0-{len(own_hand) - 1}): ",
+      0,
+      len(own_hand) - 1,
+  )
+  opp_id = (
+      opp_ids[0]
+      if len(opp_ids) == 1
+      else CaboUtils.get_valid_integer(
+          f"  Swap with player ({', '.join(str(p + 1) for p in opp_ids)}): ",
+          1,
+          game.num_players,
+      )
+      - 1
+  )
+  if opp_id == player_id or opp_id not in game.players_hands:
+    opp_id = opp_ids[0]
+  opp_hand = game.players_hands[opp_id]
+  opp_idx = CaboUtils.get_valid_integer(
+      f"  P{opp_id + 1} hand index to swap (0-{len(opp_hand) - 1}): ",
+      0,
+      len(opp_hand) - 1,
+  )
+  return {
+      "use_power": True,
+      "target_own_index": own_idx,
+      "target_opp_id": opp_id,
+      "target_opp_index": opp_idx,
+  }
+
+
+def prompt_human_action(
+    obs: CaboObservation,
+    game: CaboGameEngine,
+    ai_agent: CaboEVAgent,
+    show_tips: bool,
+) -> dict:
   hand_str = "  ".join(
       f"[{i}]:{int(r)}" if r >= 0 else f"[{i}]:?"
       for i, r in enumerate(obs.known_hand)
@@ -13,6 +111,7 @@ def prompt_human_action(obs: CaboObservation, game: CaboGameEngine) -> dict:
   print(
       f"  Discard top: {obs.discard_top} | Deck remaining: {obs.deck_remaining}"
   )
+  _print_in_game_tip(obs, ai_agent, show_tips)
 
   while True:
     choice = (
@@ -37,26 +136,75 @@ def prompt_human_action(obs: CaboObservation, game: CaboGameEngine) -> dict:
     if choice in ("d", "draw_deck"):
       if len(obs.known_hand) == 0:
         return {"type": "call_cabo"}
-      if game.deck.cards:
-        drawn_card = game.deck.cards[-1]
+
+      drawn_card = game.deck.cards[-1] if game.deck.cards else None
+      if drawn_card is not None:
+        rank_idx = game._card_to_rank_index(drawn_card)
         print(
             f"  Drawn card: {drawn_card.value} of {drawn_card.suit}"
             f" ({drawn_card})"
         )
+        if game._is_power_card(drawn_card):
+          power_names = {
+              6: "Peek own card",
+              7: "Peek own card",
+              8: "Spy opponent card",
+              9: "Spy opponent card",
+              10: "Swap own & opponent card",
+              11: "Swap own & opponent card",
+          }
+          mode = CaboUtils.validate_choice(
+              f"  Power card ({power_names[rank_idx]}): (u)se power or (s)wap into hand? ",
+              ["u", "s"],
+          )
+          if mode == "u":
+            targets = _prompt_power_targets(game, game.current_player_index, rank_idx)
+            return {"type": "draw_deck", **targets}
+
       idx = CaboUtils.get_valid_integer(
           f"  Replace hand index (0-{len(obs.known_hand) - 1}): ",
           0,
           len(obs.known_hand) - 1,
       )
-      return {"type": "draw_deck", "replace_index": idx}
+      return {"type": "draw_deck", "replace_index": idx, "use_power": False}
 
     print("  Invalid choice. Enter c, t, or d.")
+
+
+def _build_ai_action(
+    game: CaboGameEngine, obs: CaboObservation, ai_agent: CaboEVAgent, player_id: int
+) -> dict:
+  action = ai_agent.choose_action(obs)
+  if action["type"] == "draw_deck" and game.deck.cards:
+    top_card = game.deck.cards[-1]
+    if game._is_power_card(top_card):
+      rank_idx = game._card_to_rank_index(top_card)
+      power_choice = ai_agent.choose_power_action(
+          obs, drawn_rank_idx=rank_idx, agent_id=player_id
+      )
+      action.update(power_choice)
+  return action
 
 
 def main():
   print("==================================")
   print("         CABO SIMULATOR           ")
   print("==================================")
+  print("[1] Play Game")
+  print("[2] Tutorial / Walkthrough (pending tutorial file)")
+  menu_choice = CaboUtils.validate_choice("Select an option (1/2): ", ["1", "2"])
+
+  if menu_choice == "2":
+    print(
+        "\n[!] Tutorial walkthrough will be integrated once your tutorial .txt"
+        " file is added."
+    )
+    return
+
+  tips_choice = CaboUtils.validate_choice(
+      "Enable live in-game EV tips? (y/n): ", ["y", "n"]
+  )
+  show_tips = tips_choice == "y"
 
   load_choice = CaboUtils.validate_choice(
       "Do you want to load a saved game? (y/n): ", ["y", "n"]
@@ -87,7 +235,6 @@ def main():
 
   print("\n[3] Starting game loop...", flush=True)
   ai_agent = CaboEVAgent()
-  # P1 (player_id=0) is human; P2..P4 (player_id>=1) are AI
   ai_player_ids = set(range(1, game.num_players))
 
   max_turns = 200
@@ -96,14 +243,14 @@ def main():
     obs: CaboObservation = game.get_observation(current_id)
 
     if current_id in ai_player_ids:
-      action = ai_agent.choose_action(obs)
+      action = _build_ai_action(game, obs, ai_agent, current_id)
     else:
       print(
           f"\nTurn {game.turn_count + 1} | P{current_id + 1} (You) |"
           f" deck={len(game.deck.cards)}",
           flush=True,
       )
-      action = prompt_human_action(obs, game)
+      action = prompt_human_action(obs, game, ai_agent, show_tips)
 
     print(
         f"Turn {game.turn_count + 1} | P{current_id + 1} |"
@@ -113,13 +260,19 @@ def main():
     game.apply_action(current_id, action)
 
     if current_id == 0 and action["type"] in ("draw_deck", "take_discard"):
+      if action.get("use_power"):
+        print("  -> Power activated.")
+      elif action.get("replace_index") is not None:
         idx = action["replace_index"]
         updated_obs = game.get_observation(current_id)
         if idx < len(updated_obs.known_hand) and updated_obs.known_hand[idx] >= 0:
-            print(f"  -> Slot [{idx}] is now showing rank {int(updated_obs.known_hand[idx])}.")
+          print(
+              f"  -> Slot [{idx}] is now showing rank"
+              f" {int(updated_obs.known_hand[idx])}."
+          )
         else:
-            print(f"  -> Swapped into slot [{idx}] (face-down in engine).")
-      
+          print(f"  -> Swapped into slot [{idx}] (face-down in engine).")
+
     if len(game.deck.cards) == 0 and game.cabo_caller is None:
       print(
           "\n[!] Deck exhausted before Cabo was called. Ending simulation.",
@@ -133,9 +286,10 @@ def main():
         flush=True,
     )
 
-  results = game.get_game_results() 
+  results = game.get_game_results()
   print("\n=== Game Over ===", flush=True)
   print(results, flush=True)
+
 
 if __name__ == "__main__":
   main()

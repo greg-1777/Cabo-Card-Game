@@ -94,55 +94,158 @@ class CaboGameEngine:
             return None
         return self.discard_pile[-1] 
 
-    def execute_turn(self, player_id, action_type, hand_index = None):  
-        self.turn_count += 1 
+    def _is_power_card(self, card) -> bool:
+      return self._card_to_rank_index(card) in (6, 7, 8, 9, 10, 11)  # 7..Q
 
-        if action_type == 'call_cabo':  
-            if self.cabo_caller is None: 
-                self.cabo_caller = player_id  
-                self.turns_remaining_after_cabo_called = self.num_players - 1 
-                msg = f"Player {player_id + 1} has called CABO!" 
-                self.log(msg)
-                return msg 
-            action_type = 'draw_deck'
+    def execute_turn(
+        self,
+        player_id,
+        action_type,
+        hand_index=None,
+        use_power=False,
+        target_own_index=None,
+        target_opp_id=None,
+        target_opp_index=None,
+    ):
+      self.turn_count += 1
 
-        if action_type == 'draw_deck': 
-            drawn_card = self.deck.draw()  
-            if drawn_card is None:  
-                if self.cabo_caller is None: 
-                    self.game_over = True 
-                return "Deck is empty" 
-            hand = self.players_hands[player_id]
-            if hand_index is not None and 0 <= hand_index < len(hand): 
-                old_card = hand[hand_index] 
-                old_card.is_face_up = True 
-                self.discard_pile.append(old_card) 
+      if action_type == "call_cabo":
+        if self.cabo_caller is None:
+          self.cabo_caller = player_id
+          self.turns_remaining_after_cabo_called = self.num_players - 1
+          msg = f"Player {player_id + 1} has called CABO!"
+          self.log(msg)
+          return msg
+        action_type = "draw_deck"
 
-                drawn_card.is_face_up = False 
-                hand[hand_index] = drawn_card 
-            else: 
-                drawn_card.is_face_up = False 
-                self.discard_pile.append(drawn_card) 
+      if action_type == "draw_deck":
+        drawn_card = self.deck.draw()
+        if drawn_card is None:
+          if self.cabo_caller is None:
+            self.game_over = True
+          return "Deck is empty"
 
-        elif action_type == 'draw_discard':
-            if not self.discard_pile: 
-                return "Discard pile is empty. Cannot draw from it." 
-            taken_card = self.discard_pile.pop()  
-            hand = self.players_hands[player_id]
-            if hand_index is not None and 0 <= hand_index < len(hand): 
-                old_card = hand[hand_index] 
-                old_card.is_face_up = True 
-                self.discard_pile.append(old_card) 
+        hand = self.players_hands[player_id]
+        rank_idx = self._card_to_rank_index(drawn_card)
 
-                taken_card.is_face_up = False 
-                hand[hand_index] = taken_card 
-            else: 
-                self.discard_pile.append(taken_card)
-        if self.cabo_caller is not None and player_id != self.cabo_caller: 
-            self.turns_remaining_after_cabo_called -= 1 
-            if self.turns_remaining_after_cabo_called <= 0: 
-                self.game_over = True  
+        # Option B: Discard drawn power card (7..Q) to activate its power
+        if use_power and self._is_power_card(drawn_card):
+          drawn_card.is_face_up = True
+          self.discard_pile.append(drawn_card)
+          self._resolve_card_power(
+              player_id=player_id,
+              rank_idx=rank_idx,
+              target_own_index=target_own_index,
+              target_opp_id=target_opp_id,
+              target_opp_index=target_opp_index,
+          )
+        # Option A: Swap drawn card into hand slot (no power triggered)
+        elif hand_index is not None and 0 <= hand_index < len(hand):
+          old_card = hand[hand_index]
+          old_card.is_face_up = True
+          self.discard_pile.append(old_card)
 
+          drawn_card.is_face_up = False
+          hand[hand_index] = drawn_card
+        else:
+          drawn_card.is_face_up = True
+          self.discard_pile.append(drawn_card)
+
+      elif action_type == "draw_discard":
+        if not self.discard_pile:
+          return "Discard pile is empty. Cannot draw from it."
+        taken_card = self.discard_pile.pop()
+        hand = self.players_hands[player_id]
+        if hand_index is not None and 0 <= hand_index < len(hand):
+          old_card = hand[hand_index]
+          old_card.is_face_up = True
+          self.discard_pile.append(old_card)
+
+          taken_card.is_face_up = False
+          hand[hand_index] = taken_card
+        else:
+          taken_card.is_face_up = True
+          self.discard_pile.append(taken_card)
+
+      if self.cabo_caller is not None and player_id != self.cabo_caller:
+        self.turns_remaining_after_cabo_called -= 1
+        if self.turns_remaining_after_cabo_called <= 0:
+          self.game_over = True
+
+    def _resolve_card_power(
+        self,
+        player_id: int,
+        rank_idx: int,
+        target_own_index: int | None = None,
+        target_opp_id: int | None = None,
+        target_opp_index: int | None = None,
+    ) -> None:
+      own_hand = self.players_hands.get(player_id, [])
+      opponents = [
+          (pid, h)
+          for pid, h in self.players_hands.items()
+          if pid != player_id and len(h) > 0
+      ]
+
+      # 7 or 8 -> Peek own card
+      if rank_idx in (6, 7) and own_hand:
+        idx = (
+            target_own_index
+            if target_own_index is not None and 0 <= target_own_index < len(own_hand)
+            else next((i for i, c in enumerate(own_hand) if not c.is_face_up), 0)
+        )
+        own_hand[idx].is_face_up = True
+        self.log(
+            f"Player {player_id + 1} used Peek on own slot [{idx}]:"
+            f" {own_hand[idx]}"
+        )
+
+      # 9 or 10 -> Spy opponent card
+      elif rank_idx in (8, 9) and opponents:
+        valid_opps = dict(opponents)
+        opp_id = (
+            target_opp_id
+            if target_opp_id in valid_opps
+            else opponents[0][0]
+        )
+        opp_hand = valid_opps[opp_id]
+        opp_idx = (
+            target_opp_index
+            if target_opp_index is not None and 0 <= target_opp_index < len(opp_hand)
+            else 0
+        )
+        opp_hand[opp_idx].is_face_up = True
+        self.log(
+            f"Player {player_id + 1} used Spy on P{opp_id + 1} slot"
+            f" [{opp_idx}]: {opp_hand[opp_idx]}"
+        )
+
+      # J or Q -> Swap own slot with opponent slot
+      elif rank_idx in (10, 11) and own_hand and opponents:
+        valid_opps = dict(opponents)
+        opp_id = (
+            target_opp_id
+            if target_opp_id in valid_opps
+            else opponents[0][0]
+        )
+        opp_hand = valid_opps[opp_id]
+        own_idx = (
+            target_own_index
+            if target_own_index is not None and 0 <= target_own_index < len(own_hand)
+            else int(np.argmax([c.points for c in own_hand]))
+        )
+        opp_idx = (
+            target_opp_index
+            if target_opp_index is not None and 0 <= target_opp_index < len(opp_hand)
+            else 0
+        )
+        own_hand[own_idx], opp_hand[opp_idx] = (
+            opp_hand[opp_idx],
+            own_hand[own_idx],
+        )
+        self.log(
+            f"Player {player_id + 1} used Swap: own slot [{own_idx}] <-> P{opp_id + 1} slot [{opp_idx}]"
+        )
     def calculate_scores(self): 
         scores = {}
         for player_id, hand in self.players_hands.items(): 
@@ -236,6 +339,10 @@ class CaboGameEngine:
           player_id=player_id,
           action_type=engine_action,
           hand_index=action.get("replace_index"),
+          use_power=action.get("use_power", False),
+          target_own_index=action.get("target_own_index"),
+          target_opp_id=action.get("target_opp_id"),
+          target_opp_index=action.get("target_opp_index"),
       )
       if not self.game_over:
         self.current_player_index = (
