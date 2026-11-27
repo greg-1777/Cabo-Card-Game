@@ -62,7 +62,8 @@ def _print_in_game_tip(
     draw_gain = ai_agent.expected_draw_gain(pmf, worst_val)
 
     print(
-        f"  [Tip] E[unseen card]={ev_card:.2f} | Est. hand total={expected_total:.1f}"
+        f"  [Tip] E[unseen card]={ev_card:.2f} | "
+        f"Est. hand total={expected_total:.1f}"
         f" (threshold ~{obs.cabo_threshold:.1f}) | Worst slot [{worst_idx}]"
         f" (~{worst_val:.1f}), E[draw gain]={draw_gain:.2f}"
     )
@@ -74,14 +75,16 @@ def _prompt_initial_peek(game: CaboGameEngine, player_id: int = 0) -> None:
         return
     max_idx = len(hand) - 1
     print(
-        f"\nStarting peek: choose 2 distinct hand slots (0-{max_idx}) to look at."
+        f"\nStarting peek: choose 2 distinct hand slots (0-{max_idx}) "
+        f"to look at."
     )
     first_idx = CaboUtils.get_valid_integer(
         f"  First card index to peek (0-{max_idx}): ", 0, max_idx
     )
     while True:
         second_idx = CaboUtils.get_valid_integer(
-            f"  Second card index to peek (0-{max_idx}, different from {first_idx}): ",
+            f"  Second card index to peek (0-{max_idx}, "
+            f"different from {first_idx}): ",
             0,
             max_idx,
         )
@@ -236,7 +239,8 @@ def prompt_human_action(
                         11: "Swap own & opponent card",
                     }
                     mode = CaboUtils.validate_choice(
-                        f"  Power card ({power_names[rank_idx]}): (u)se power or (s)wap into hand? ",
+                        f"  Power card ({power_names[rank_idx]}): "
+                        f"(u)se power or (s)wap into hand? ",
                         ["u", "s"],
                     )
                     if mode == "u":
@@ -394,7 +398,8 @@ def main():
                     label = _card_label(spied_card)
                     spied_intel[(opp_id, opp_idx)] = label
                     print(
-                        f"  -> Spy saved: P{opp_id + 1} slot [{opp_idx}] is {label}."
+                        f"  -> Spy saved: P{opp_id + 1} "
+                        f"slot [{opp_idx}] is {label}."
                     )
                 else:
                     print("  -> Power activated.")
@@ -418,14 +423,16 @@ def main():
 
         if len(game.deck.cards) == 0 and game.cabo_caller is None:
             print(
-                "\n[!] Deck exhausted before Cabo was called. Ending simulation.",
+                "\n[!] Deck exhausted before Cabo was called. "
+                "Ending simulation.",
                 flush=True,
             )
             game.game_over = True
 
     if not game.game_over:
         print(
-            f"\n[!] Reached safety limit ({max_turns} turns). Ending simulation.",
+            f"\n[!] Reached safety limit ({max_turns} turns). "
+            f"Ending simulation.",
             flush=True,
         )
 

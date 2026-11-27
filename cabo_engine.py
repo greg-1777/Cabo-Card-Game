@@ -112,7 +112,8 @@ class CaboGameEngine:
             self.discard_pile.append(first_discard_card)
 
     def set_initial_peek(self, player_id: int, indices: list[int]) -> None:
-        """Sets which two starting hand slots are face-up for player_id."""
+        """Sets which two starting hand slots are face-up
+        for player_id."""
         hand = self.players_hands.get(player_id, [])
         for card in hand:
             card.is_face_up = False
@@ -160,7 +161,8 @@ class CaboGameEngine:
             hand = self.players_hands[player_id]
             rank_idx = self._card_to_rank_index(drawn_card)
 
-            # Option B: Discard drawn power card (7..Q) to activate its power
+            # Option B: Discard drawn power card (7..Q)
+            # to activate its power
             if use_power and self._is_power_card(drawn_card):
                 drawn_card.is_face_up = True
                 self.discard_pile.append(drawn_card)
@@ -171,12 +173,15 @@ class CaboGameEngine:
                     target_opp_id=target_opp_id,
                     target_opp_index=target_opp_index,
                 )
+            
             # Option C: Discard drawn card directly without swapping
             elif discard_drawn:
                 drawn_card.is_face_up = True
                 self.discard_pile.append(drawn_card)
                 self.log(f"Player {player_id + 1} discarded {drawn_card}.")
-            # Option A: Swap drawn card into hand slot (no power triggered)
+            
+            # Option A: Swap drawn card into hand slot
+            # (no power triggered)
             elif hand_index is not None and 0 <= hand_index < len(hand):
                 old_card = hand[hand_index]
                 old_card.is_face_up = True
@@ -287,7 +292,8 @@ class CaboGameEngine:
                 own_hand[own_idx],
             )
             self.log(
-                f"Player {player_id + 1} used Swap: own slot [{own_idx}] <-> P{opp_id + 1} slot [{opp_idx}]"
+                f"Player {player_id + 1} used Swap: own slot [{own_idx}] "
+                f"<-> P{opp_id + 1} slot [{opp_idx}]"
             )
 
     def calculate_scores(self):
@@ -320,7 +326,8 @@ class CaboGameEngine:
         }
 
     def _card_to_rank_index(self, card) -> int:
-        """Maps Card.value ('1'..'13' or 'A','J','Q','K') to rank index 0..12."""
+        """Maps Card.value ('1'..'13' or 'A','J','Q','K')
+        to rank index 0..12."""
         specials = {"A": 0, "J": 10, "Q": 11, "K": 12}
         if card.value in specials:
             return specials[card.value]

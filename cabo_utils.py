@@ -1,5 +1,4 @@
 class CaboUtils: 
-
     @staticmethod
     def get_valid_integer(prompt, min_val, max_val): 
         while True: 
