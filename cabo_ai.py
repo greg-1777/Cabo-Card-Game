@@ -7,37 +7,67 @@ from numpy.typing import NDArray
 
 @dataclass
 class CaboObservation:
-    # Counts of each rank (0..12) in a single standard shoe/deck
+    """A dataclass of constants that the AI's calculations are based on.
+    
+    Attributes
+    ----------
+    base_rank_counts : NDArray
+        Counts of each rank in a single standard deck.
+
+    num_decks : int
+        Number of card decks used in-game.
+
+    public_ranks : NDArray
+        Ranks of all publicly known cards.
+
+    known_hand : NDArray
+        The rank of known cards in the AI's hand.
+
+    discard_top : int
+        Rank of top card on discard pile.
+
+    deck_remaining : int
+        Number of cards remaining in draw pile.
+
+    opponent_hand_sizes : NDArray
+        Card counts in opponent hand(s).
+
+    cabo_threshold : float
+        The maximum expected hand score in which an AI would call Cabo.
+        
+    """
     base_rank_counts: NDArray[np.int64]
-    # Number of decks/shoes in play 
-    # (e.g., 1 for normal, 50 for shoe stability tests)
     num_decks: int = 1
-    # Ranks of all publicly visible cards 
-    # (e.g., discard pile, revealed cards)
     public_ranks: NDArray[np.int64] = field(
         default_factory=lambda: np.empty(0, dtype=np.int64)
     )
-    # AI's hand of length H: known rank (0..12) 
-    # if observed, or -1 if unknown
     known_hand: NDArray[np.int64] = field(
         default_factory=lambda: np.empty(0, dtype=np.int64)
     )
-    # Top rank on discard pile (0..12), or None if empty
     discard_top: int | None = None
-    # Number of cards remaining in draw pile
     deck_remaining: int = 0
-    # Optional card counts in opponents' hands 
-    # (for Cabo stopping heuristic)
     opponent_hand_sizes: NDArray[np.int64] = field(
         default_factory=lambda: np.empty(0, dtype=np.int64)
     )
-    # Cabo stopping threshold on expected hand score
+
     cabo_threshold: float = 16.0
 
 
 class CaboEVAgent:
-    """Rules-based AI guided by filtered Expected Value
-    over remaining unseen cards."""
+    """A class that defines the AI agent's methods.
+
+    Attributes
+    ----------
+    ranks : NDArray
+        An array of all possible card ranks.
+
+    last_discard_taken_by_agent : int
+        Value of the last card taken by the AI agent from the discard pile.
+
+    recent_discards: list
+        List of the agent's previous discards.
+
+    """
 
     def __init__(self, ranks: NDArray[np.int64] | None = None) -> None:
         self.ranks: NDArray[np.int64] = (
@@ -49,8 +79,20 @@ class CaboEVAgent:
     def unseen_pmf(
         self, obs: CaboObservation
     ) -> tuple[NDArray[np.int64], NDArray[np.float64]]:
-        """Returns (unseen_counts, pmf) over self.ranks
-        using public & known cards."""
+        """A class that defines the AI agent's methods.
+
+        Attributes
+        ----------
+        ranks : NDArray
+            An array of all possible card ranks.
+
+        last_discard_taken_by_agent : int
+            Value of the last card taken by the AI agent from the discard pile.
+
+        recent_discards: list
+            List of the agent's previous discards.
+
+        """
         total_counts = obs.base_rank_counts * obs.num_decks
 
         # Count publicly seen cards (discard pile, face-up info, etc.)
@@ -79,14 +121,41 @@ class CaboEVAgent:
         return unseen_counts, pmf
 
     def expected_card_value(self, pmf: NDArray[np.float64]) -> float:
-        """Computes E[X] = sum_r r * P(X = r)."""
+        """Computes the expected value of the unknown cards using the formula
+
+                            E[X] = sum_r r * P(X = r).
+
+        Parameters
+        ----------
+        pmf : NDArray
+            Probability mass function of the card ranks.
+
+        Returns
+        -------
+        float
+            The expected value of the unknown cards.
+        """
         return float(np.dot(self.ranks.astype(np.float64), pmf))
 
     def estimated_hand_values(
         self, obs: CaboObservation, ev_card: float
     ) -> NDArray[np.float64]:
-        """Replaces unknown hand slots (-1) with
-        expected card value E[X]."""
+        """Assigned the expected value to unknown cards in the AI's hand.
+
+        Parameters
+        ----------
+        obs : CaboObservation
+            Allows access to the constants defined in CaboObservation.
+
+        ev_card : float
+            The expected value of an unknown card in the AI's hand.
+
+        Returns
+        -------
+        NDArray
+            The AI's hand where the unknown cards have the expected value.
+
+        """
         return np.where(
             obs.known_hand >= 0, obs.known_hand.astype(np.float64), ev_card
         )
@@ -94,18 +163,42 @@ class CaboEVAgent:
     def expected_draw_gain(
         self, pmf: NDArray[np.float64], target_slot_val: float
     ) -> float:
-        """Expected score change (negative = improvement)
-        from drawing & replacing target."""
-        # If drawn rank r < target_slot_val, keeping it saves
-        # (r - target_slot_val) < 0;else discard (0).
+        """Computes expected change in score from drawing and replacing a target card.
+
+        Parameters
+        ----------
+        pmf : NDArray
+            Probability mass function of the unknown cards.
+
+        target_slot_val : float
+            The card rank of the target slot.
+
+        Returns
+        -------
+        float
+            The expected change in score.
+
+        """
         improvements = np.minimum(
             0.0, self.ranks.astype(np.float64) - target_slot_val
         )
         return float(np.dot(pmf, improvements))
 
     def choose_action(self, obs: CaboObservation) -> dict[str, Any]:
-        """Chooses a turn action: 'call_cabo', 'take_discard',
-        or 'draw_deck'."""
+        """Decides whether the AI agent draws from a draw or discard pile or calls Cabo
+        upon the start of its turn.
+
+        Parameters
+        ----------
+        obs : CaboObservation
+            Allows access to the constants defined in CaboObservation.
+
+        Returns
+        -------
+        dict
+            A dictionary defining the specific action of the AI agent.
+
+        """
         _, pmf = self.unseen_pmf(obs)
         ev_card = self.expected_card_value(pmf)
         hand_est = self.estimated_hand_values(obs, ev_card)
@@ -116,7 +209,7 @@ class CaboEVAgent:
             float(hand_est[worst_idx]) if hand_est.size > 0 else ev_card
         )
 
-        # 1. Stopping rule (calling Cabo when expected score is low enough)
+        # 1. Stopping rule
         effective_threshold = obs.cabo_threshold
         if obs.opponent_hand_sizes.size > 0:
             min_opp_size = float(np.min(obs.opponent_hand_sizes))
@@ -134,7 +227,7 @@ class CaboEVAgent:
             and obs.discard_top != self.last_discard_taken_by_agent
             and obs.discard_top not in self.recent_discards
         )
-        # 2. Evaluate taking top of discard pile vs. drawing from deck
+        # 2. Taking top of discard pile vs. drawing from deck
         discard_delta = (
             float(obs.discard_top) - worst_val
             if can_take_discard
@@ -182,8 +275,19 @@ class CaboEVAgent:
     def choose_power_action(
         self, obs: CaboObservation, drawn_rank_idx: int, agent_id: int = 1
     ) -> dict[str, Any]:
-        """Decides whether AI discards a drawn 7..Q to
-        trigger its power or swaps into hand."""
+        """Decides whether the AI agent discards a power card or swaps it into its hand.
+
+        Parameters
+        ----------
+        obs : CaboObservation
+            Allows access to the constants defined in CaboObservation.
+
+        Returns
+        -------
+        dict
+            A dictionary defining the specific action of the AI agent.
+
+        """
         _, pmf = self.unseen_pmf(obs)
         ev_card = self.expected_card_value(pmf)
         hand_est = self.estimated_hand_values(obs, ev_card)
@@ -195,20 +299,20 @@ class CaboEVAgent:
         opp_id = 0 if agent_id != 0 else 1
         unknown_slots = np.where(obs.known_hand < 0)[0]
 
-        if drawn_rank_idx in (6, 7):  # 7 or 8: Peek
+        if drawn_rank_idx in (6, 7):
             if unknown_slots.size > 0 and worst_val <= 8.0:
                 return {
                     "use_power": True,
                     "target_own_index": int(unknown_slots[0]),
                 }
-        elif drawn_rank_idx in (8, 9):  # 9 or 10: Spy
+        elif drawn_rank_idx in (8, 9):
             if worst_val <= 7.0:
                 return {
                     "use_power": True,
                     "target_opp_id": opp_id,
                     "target_opp_index": 0,
                 }
-        elif drawn_rank_idx in (10, 11) and worst_val >= 8.0:  # J or Q: Swap
+        elif drawn_rank_idx in (10, 11) and worst_val >= 8.0:
             return {
                   "use_power": True,
                   "target_own_index": worst_idx,
