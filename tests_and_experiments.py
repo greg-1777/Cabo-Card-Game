@@ -48,13 +48,11 @@ def run_sanity_checks() -> None:
   """Verifies scoring, PMF invariants, save/load persistence, and power cards."""
   print("=== 1. Running Sanity Checks ===")
 
-  # Black Kings = -1, Red Kings = 13
   assert Card("Spades", "K").points == -1, "Spades King should be -1 point"
   assert Card("Clubs", "K").points == -1, "Clubs King should be -1 point"
   assert Card("Hearts", "K").points == 13, "Hearts King should be 13 points"
   assert Card("Diamonds", "K").points == 13, "Diamonds King should be 13 points"
 
-  # Unseen PMF sums to 1.0 and responds to seen cards
   agent = CaboEVAgent()
   obs = CaboObservation(
       base_rank_counts=np.full(13, 4, dtype=np.int64),
@@ -70,7 +68,6 @@ def run_sanity_checks() -> None:
   assert np.isclose(np.sum(pmf), 1.0), f"PMF sum should be 1.0, got {np.sum(pmf)}"
   assert np.all(unseen_counts >= 0), "Unseen counts should never be negative"
 
-  # Save and load round-trip
   engine = CaboGameEngine(num_players=2, num_decks=1, silent=True)
   engine.setup_game()
   engine.turn_count = 7
@@ -89,7 +86,6 @@ def run_sanity_checks() -> None:
     if os.path.exists(save_path):
       os.remove(save_path)
 
-  # Special card powers (7..8 Peek, 9..10 Spy, J..Q Swap) only trigger on discard
   power_engine = CaboGameEngine(num_players=2, num_decks=1, silent=True)
   power_engine.setup_game()
   for card in power_engine.players_hands[0]:
@@ -97,7 +93,6 @@ def run_sanity_checks() -> None:
   for card in power_engine.players_hands[1]:
     card.is_face_up = False
 
-  # Force top of deck to be a 7 (rank index 6) and discard to trigger Peek on slot 0
   power_engine.deck.cards.append(Card("Hearts", 7))
   power_engine.execute_turn(
       player_id=0,
@@ -112,7 +107,6 @@ def run_sanity_checks() -> None:
       "Used power card should be placed on discard pile"
   )
 
-  # Force top of deck to be a J (rank index 10) and swap slot 0 with P2 slot 0
   p0_before = power_engine.players_hands[0][0]
   p1_before = power_engine.players_hands[1][0]
   power_engine.deck.cards.append(Card("Spades", "J"))
@@ -194,25 +188,35 @@ def simulate_headless_game(
   }
 
 
-def run_stability_and_stopping_experiments(num_trials: int = 50) -> None:
+def run_stability_and_stopping_experiments(num_trials: int = 40) -> None:
   """Tests multi-deck/custom-rank tally stability and eternal-game stopping rules."""
   print("\n=== 2. Multi-Deck & Custom-Rank Tally Stability ===")
   deck_configs = [1, 2, 5, 10]
   mean_scores = []
   std_scores = []
+  mean_turns = []
+  std_turns = []
 
   for n_decks in deck_configs:
-    trial_means = [
-        simulate_headless_game(num_decks=n_decks)["mean_score"]
-        for _ in range(num_trials)
+    trial_results = [
+        simulate_headless_game(num_decks=n_decks) for _ in range(num_trials)
     ]
-    m = float(np.mean(trial_means))
-    s = float(np.std(trial_means))
-    mean_scores.append(m)
-    std_scores.append(s)
+    trial_means = [r["mean_score"] for r in trial_results]
+    trial_turns = [r["turns"] for r in trial_results]
+
+    m_score = float(np.mean(trial_means))
+    s_score = float(np.std(trial_means))
+    m_turns = float(np.mean(trial_turns))
+    s_turns = float(np.std(trial_turns))
+
+    mean_scores.append(m_score)
+    std_scores.append(s_score)
+    mean_turns.append(m_turns)
+    std_turns.append(s_turns)
     print(
         f"  num_decks={n_decks:2d} ({num_trials} games): "
-        f"mean_score={m:.2f}, std={s:.2f}"
+        f"mean_score={m_score:.2f}, std={s_score:.2f} | "
+        f"avg_turns={m_turns:.1f}, turn_std={s_turns:.1f}"
     )
 
   low_heavy_counts = np.array(
@@ -244,29 +248,123 @@ def run_stability_and_stopping_experiments(num_trials: int = 50) -> None:
   )
 
   if plt is not None:
-    fig, ax = plt.subplots(figsize=(6.5, 4))
-    ax.errorbar(
-        deck_configs,
-        mean_scores,
-        yerr=std_scores,
-        fmt="-o",
-        capsize=4,
-    )
-    ax.set_title("Cabo Mean Hand Score Stability Across Shoe Sizes")
-    ax.set_xlabel("Number of Decks (num_decks)")
-    ax.set_ylabel("Mean Final Score")  
-    ax.set_xlim(0.5, 10.5)
-    ax.set_ylim(0, 25)
-    ax.grid(True, alpha=0.3)
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11.5, 4.2))
+
+    ax1.errorbar(deck_configs, mean_scores, yerr=std_scores, fmt="-o", capsize=4)
+    ax1.set_title("Mean Hand Score Across Deck Sizes")
+    ax1.set_xlabel("Deck Size")
+    ax1.set_ylabel("Mean Final Score")
+    ax1.set_xlim(0.5, 10.5)
+    ax1.set_ylim(0, 25)
+    ax1.grid(True, alpha=0.3)
+
+    ax2.errorbar(deck_configs, mean_turns, yerr=std_turns, fmt="-o", capsize=4)
+    ax2.set_title("Game Length Across Deck Sizes")
+    ax2.set_xlabel("Deck Size")
+    ax2.set_ylabel("Turns to Finish")
+    ax2.set_xlim(0.5, 10.5)
+    ax2.set_ylim(bottom=0)
+    ax2.grid(True, alpha=0.3)
+
     fig.tight_layout()
     out_png = "cabo_stability_chart.png"
     fig.savefig(out_png, dpi=150)
     plt.close(fig)
     print(f"  Saved chart to {out_png}")
-  else:
-    print("  (matplotlib not installed; skipped PNG chart export)")
+
+
+def run_threshold_sweep(
+    thresholds: list[float] | None = None,
+    num_trials: int = 40,
+) -> None:
+    """Plot mean final score and turns to finish with external reference anchors."""
+    if thresholds is None:
+        thresholds = [5.0, 10.0, 15.0, 20.0, 25.0]
+
+    print("\n=== 4. Cabo Threshold Sweep ===")
+    avg_scores: list[float] = []
+    std_scores: list[float] = []
+    avg_turns: list[float] = []
+
+    for thresh in thresholds:
+        runs = [
+            simulate_headless_game(num_decks=1, cabo_threshold=thresh)
+            for _ in range(num_trials)
+        ]
+        scores = [r["mean_score"] for r in runs]
+        turns = [r["turns"] for r in runs]
+        avg_scores.append(float(np.mean(scores)))
+        std_scores.append(float(np.std(scores)))
+        avg_turns.append(float(np.mean(turns)))
+        print(
+            f"  threshold={thresh:4.1f}: mean_score={np.mean(scores):.2f}, "
+            f"std={np.std(scores):.2f}, avg_turns={np.mean(turns):.1f}"
+        )
+
+    # Analytical baseline: expected points of an unoptimized 4-card draw from a
+    # standard 52-card Cabo deck (336 total points / 52 cards * 4 cards).
+    random_4card_baseline = 4.0 * (336.0 / 52.0)
+
+    if plt is not None:
+        fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12.0, 4.5))
+
+        ax1.errorbar(
+            thresholds,
+            avg_scores,
+            yerr=std_scores,
+            fmt="-o",
+            capsize=4,
+            label="Simulated Mean Score",
+        )
+        ax1.axhline(
+            random_4card_baseline,
+            linestyle=":",
+            color="crimson",
+            linewidth=1.5,
+            label=f"Random 4-Card Baseline ({random_4card_baseline:.2f} pts)",
+        )
+        ax1.axvline(
+            15.0,
+            linestyle="--",
+            color="gray",
+            label="Selected Threshold (15.0)",
+        )
+        ax1.set_title("Mean Final Score vs. Cabo Threshold")
+        ax1.set_xlabel("Cabo Threshold")
+        ax1.set_ylabel("Mean Final Score (Points)")
+        ax1.set_ylim(0, 32)
+        ax1.grid(True, alpha=0.3)
+        ax1.legend(loc="lower right", fontsize=8.5)
+
+        ax2.plot(thresholds, avg_turns, "-o", label="Simulated Avg Turns")
+        ax2.axhspan(
+            16,
+            24,
+            color="seagreen",
+            alpha=0.15,
+            label="Target Pacing (8-12 turns/player)",
+        )
+        ax2.axvline(
+            15.0,
+            linestyle="--",
+            color="gray",
+            label="Selected Threshold (15.0)",
+        )
+        ax2.set_title("Turns to Finish vs. Cabo Threshold")
+        ax2.set_xlabel("Cabo Threshold")
+        ax2.set_ylabel("Total Turns to Finish (2 Players)")
+        ax2.set_ylim(bottom=0)
+        ax2.grid(True, alpha=0.3)
+        ax2.legend(loc="upper right", fontsize=8.5)
+
+        fig.tight_layout()
+        out_png = "cabo_threshold_sweep.png"
+        fig.savefig(out_png, dpi=150)
+        plt.close(fig)
+        print(f"  Saved chart to {out_png}")
 
 
 if __name__ == "__main__":
   run_sanity_checks()
   run_stability_and_stopping_experiments(num_trials=40)
+  run_threshold_sweep(num_trials=40)
